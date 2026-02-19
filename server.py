@@ -8,7 +8,6 @@ so the client does not need to run parsing scripts.
 """
 
 import os
-import re
 from urllib.parse import urlencode
 
 import httpx
@@ -18,12 +17,8 @@ BASE_URL = "https://api-extern.systembolaget.se/sb-api-ecommerce/v1/productsearc
 HEADER_KEY = "Ocp-Apim-Subscription-Key"
 ENV_KEY = "SYSTEMBOLAGET_SUBSCRIPTION_KEY"
 
-# Keyword regex for "beer" product filter (öl, ale, IPA, stout, etc.).
-BEER_KEYWORDS = re.compile(
-    r"öl|ale|ipa|apa|dipa|stout|porter|lager|pilsner|barley wine|milk shake|"
-    r"bryggeri|brewing|brouwerij|beer",
-    re.I,
-)
+# Systembolaget top-level category for beer (same as CategoryLevel1 == "öl" elsewhere).
+BEER_CATEGORY_LEVEL1 = "öl"
 
 # Product keys to keep in trimmed response (small payload, no parsing needed).
 TRIM_PRODUCT_KEYS = (
@@ -104,12 +99,61 @@ def _fetch_search(
         return response.json()
 
 
+def _fetch_all_pages(
+    launch_date_min: str,
+    launch_date_max: str,
+    size: int = 100,
+    sort_by: str = "Score",
+    sort_direction: str = "Ascending",
+    assortment_text: str = "Tillfälligt sortiment",
+) -> dict:
+    """Fetch all pages from the search API and return a single combined response."""
+    data1 = _fetch_search(
+        launch_date_min=launch_date_min,
+        launch_date_max=launch_date_max,
+        page=1,
+        size=size,
+        sort_by=sort_by,
+        sort_direction=sort_direction,
+        assortment_text=assortment_text,
+    )
+    products = list(data1.get("products") or [])
+    meta = (data1.get("metadata") or {}).copy()
+    total_pages = meta.get("totalPages") or 1
+
+    for pagenum in range(2, total_pages + 1):
+        next_data = _fetch_search(
+            launch_date_min=launch_date_min,
+            launch_date_max=launch_date_max,
+            page=pagenum,
+            size=size,
+            sort_by=sort_by,
+            sort_direction=sort_direction,
+            assortment_text=assortment_text,
+        )
+        products.extend(next_data.get("products") or [])
+
+    meta["docCount"] = len(products)
+    meta["fullAssortmentDocCount"] = len(products)
+    meta["totalPages"] = 1
+    meta["nextPage"] = -1
+    meta["previousPage"] = -1
+
+    return {
+        "metadata": meta,
+        "products": products,
+        "suggestedProducts": data1.get("suggestedProducts") or [],
+        "filters": data1.get("filters") or [],
+        "filterMenuItems": data1.get("filterMenuItems") or [],
+        "trackingUrlParameters": data1.get("trackingUrlParameters") or "",
+    }
+
+
 @mcp.tool
 def search_products(
     launch_date_min: str,
     launch_date_max: str,
-    page: int = 1,
-    size: int = 30,
+    size: int = 100,
     sort_by: str = "Score",
     sort_direction: str = "Ascending",
     assortment_text: str = "Tillfälligt sortiment",
@@ -117,34 +161,32 @@ def search_products(
 ) -> dict:
     """
     Search Systembolaget (Swedish liquor store) products by product launch date range.
+    Fetches all pages automatically and returns the combined result.
 
-    Returns products that have a launch date between launch_date_min and launch_date_max,
-    with pagination and optional sort/assortment filters. By default returns a compact
-    response (metadata + key product fields only) for fast use. Set full_response=True
-    to get the complete API response including all fields and filters.
+    Returns products that have a launch date between launch_date_min and launch_date_max.
+    By default returns a compact response (metadata + key product fields only). Set
+    full_response=True to get the complete API-style response (all fields, filters, etc.).
 
     Args:
         launch_date_min: Start of launch date range (YYYY-MM-DD). Maps to productLaunch.min.
         launch_date_max: End of launch date range (YYYY-MM-DD). Maps to productLaunch.max.
-        page: Page number (1-based). Default 1.
-        size: Page size (number of products per page). Default 30.
+        size: Page size used when fetching (default 100). All pages are fetched automatically.
         sort_by: Sort field (e.g. "Score"). Default "Score".
         sort_direction: "Ascending" or "Descending". Default "Ascending".
         assortment_text: Assortment filter (e.g. "Tillfälligt sortiment"). Default "Tillfälligt sortiment".
         full_response: If False (default), return only metadata and key product fields for speed.
-            If True, return the full API response (all fields, filters, etc.).
+            If True, return the full response structure (all fields, filters, etc.).
 
     Returns:
         By default: metadata (docCount, totalPages, nextPage, previousPage) and products
         with productId, productNameBold, productNameThin, producerName, price, volume,
         volumeText, alcoholPercentage, country, categoryLevel1, customCategoryTitle,
         assortmentText, productLaunchDate, taste, usage, vintage. If full_response=True,
-        the complete API JSON is returned.
+        the complete response with all products and filters is returned.
     """
-    data = _fetch_search(
+    data = _fetch_all_pages(
         launch_date_min=launch_date_min,
         launch_date_max=launch_date_max,
-        page=page,
         size=size,
         sort_by=sort_by,
         sort_direction=sort_direction,
@@ -171,15 +213,15 @@ def list_products_formatted(
     All filtering and formatting is done inside the MCP (no client-side parsing needed).
     Fetches all pages automatically so the list is complete.
 
-    Use product_filter="beer" to get only beer/öl/ale/IPa/stout/porter etc., or
+    Use product_filter="beer" to get only products where CategoryLevel1 is "Öl", or
     product_filter="all" to get every product in the same format. Each line is
     "Product Name — volume, alcohol%".
 
     Args:
         launch_date_min: Start of launch date range (YYYY-MM-DD).
         launch_date_max: End of launch date range (YYYY-MM-DD).
-        product_filter: "beer" (default) returns only beers/öl/ale/IPa/stout/porter etc.;
-            "all" returns every product without keyword filter.
+        product_filter: "beer" (default) returns only products with CategoryLevel1 "Öl";
+            "all" returns every product.
         size: Page size when fetching (default 100). All pages are fetched automatically.
         sort_by: Sort field. Default "Score".
         sort_direction: "Ascending" or "Descending". Default "Ascending".
@@ -188,41 +230,24 @@ def list_products_formatted(
     Returns:
         Sorted unique list of strings, e.g. ["Vreta klosters Våröl — 330 ml, 5.6%", ...].
     """
-    # Fetch first page to get totalPages, then fetch remaining pages
-    data = _fetch_search(
+    data = _fetch_all_pages(
         launch_date_min=launch_date_min,
         launch_date_max=launch_date_max,
-        page=1,
         size=size,
         sort_by=sort_by,
         sort_direction=sort_direction,
         assortment_text=assortment_text,
     )
-    products = list(data.get("products") or [])
-    meta = data.get("metadata") or {}
-    total_pages = meta.get("totalPages") or 1
-
-    for pagenum in range(2, total_pages + 1):
-        next_data = _fetch_search(
-            launch_date_min=launch_date_min,
-            launch_date_max=launch_date_max,
-            page=pagenum,
-            size=size,
-            sort_by=sort_by,
-            sort_direction=sort_direction,
-            assortment_text=assortment_text,
-        )
-        products.extend(next_data.get("products") or [])
+    products = data.get("products") or []
 
     if (product_filter or "").strip().lower() == "all":
         selected = products
     else:
-        selected = []
-        for p in products:
-            name = ((p.get("productNameBold") or "") + " " + (p.get("productNameThin") or "")).strip()
-            producer = p.get("producerName") or ""
-            if BEER_KEYWORDS.search(name + " " + producer):
-                selected.append(p)
+        # Same as elsewhere: CategoryLevel1.ToLower() == "öl"
+        selected = [
+            p for p in products
+            if (p.get("categoryLevel1") or "").strip().lower() == BEER_CATEGORY_LEVEL1
+        ]
 
     lines = []
     for p in selected:

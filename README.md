@@ -75,24 +75,25 @@ Add this server to Cursor’s MCP settings (e.g. **Cursor Settings → MCP** or 
 
 ## Tool: `search_products`
 
+**Fetches all pages automatically** and returns the combined result.
+
 - **Parameters:**
   - `launch_date_min` (required) – Start of launch date range, `YYYY-MM-DD`. Maps to `productLaunch.min`.
   - `launch_date_max` (required) – End of launch date range, `YYYY-MM-DD`. Maps to `productLaunch.max`.
-  - `page` (optional, default `1`) – Page number.
-  - `size` (optional, default `30`) – Page size.
+  - `size` (optional, default `100`) – Page size used when fetching; all pages are requested automatically.
   - `sort_by` (optional, default `"Score"`) – Sort field.
   - `sort_direction` (optional, default `"Ascending"`) – Sort direction.
   - `assortment_text` (optional, default `"Tillfälligt sortiment"`) – Assortment filter.
-  - `full_response` (optional, default `False`) – If `False`, returns a compact response for speed; if `True`, returns the full API JSON.
+  - `full_response` (optional, default `False`) – If `False`, returns a compact response for speed; if `True`, returns the full API-style JSON.
 
-- **Returns:** By default a **compact response** (small payload, fast): `metadata` with docCount, totalPages, nextPage, previousPage, and `products` with key fields only (productId, productNameBold, productNameThin, producerName, price, volume, volumeText, alcoholPercentage, country, categoryLevel1, customCategoryTitle, assortmentText, productLaunchDate, taste, usage, vintage). Set `full_response=True` to get the full API JSON (all fields, filters, etc.) when needed.
+- **Returns:** By default a **compact response**: `metadata` (docCount, totalPages, nextPage, previousPage) and `products` with key fields only (productId, productNameBold, productNameThin, producerName, price, volume, volumeText, alcoholPercentage, country, categoryLevel1, customCategoryTitle, assortmentText, productLaunchDate, taste, usage, vintage). Set `full_response=True` to get the full response (all fields, filters, etc.) when needed.
 
 ### Tool: `list_products_formatted`
 
 Returns a **ready-to-use list of lines** (filtering and formatting done in the MCP; no client-side parsing). **Fetches all pages automatically** so the list is complete.
 
 - **Parameters:** Same `launch_date_min`, `launch_date_max` as above, plus:
-  - `product_filter`: `"beer"` (default) – only beers/öl/ale/IPa/stout/porter etc.; `"all"` – every product.
+  - `product_filter`: `"beer"` (default) – only products with CategoryLevel1 "Öl"; `"all"` – every product.
   - `size` – page size used when fetching (default 100); all pages are requested automatically.
   - `sort_by`, `sort_direction`, `assortment_text` – same as `search_products`.
 - **Returns:** Sorted unique list of strings, e.g. `["Vreta klosters Våröl — 330 ml, 5.6%", ...]`. Use this instead of running Python scripts to parse search results.
